@@ -2176,6 +2176,7 @@ let
     # Impure network access during build
     # keep-sorted start
     "BulkSignalR"
+    "birp" # cmake FetchContent downloads during build
     "switchr"
     "tiledb"
     "waddR"

@@ -2681,6 +2681,14 @@ let
       '';
     });
 
+    fdaPDE = old.fdaPDE.overrideAttrs (attrs: {
+      postPatch = ''
+        # Eigen::MappedSparseMatrix was removed in Eigen 5 (RcppEigen 0.5.0.1)
+        substituteInPlace src/FE_Assemblers_Solvers/Source/Kronecker_Product.cpp \
+          --replace-fail "Eigen::MappedSparseMatrix<Real, Eigen::ColMajor, UInt>" "Eigen::Map<Eigen::SparseMatrix<Real, Eigen::ColMajor, UInt> >"
+      '';
+    });
+
     findpython = old.findpython.overrideAttrs (attrs: {
       postPatch = ''
         substituteInPlace "R/find_python_cmd.r" \

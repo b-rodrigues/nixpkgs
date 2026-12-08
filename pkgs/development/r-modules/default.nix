@@ -2176,6 +2176,7 @@ let
     # Impure network access during build
     # keep-sorted start
     "BulkSignalR"
+    "rvtk" # downloads pre-built VTK from github when no system VTK found
     "switchr"
     "tiledb"
     "waddR"

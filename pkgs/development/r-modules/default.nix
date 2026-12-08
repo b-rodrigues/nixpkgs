@@ -2162,6 +2162,7 @@ let
   # Packages which cannot be installed due to lack of dependencies or other reasons.
   brokenPackages = [
     # keep-sorted start
+    "CompCausal" # depends on ManifoldOptim which is not in nixpkgs
     "HIBAG"
     "HierO"
     "HilbertVisGUI" # depends on the deprecated gtk2 via gtkmm2

@@ -2176,6 +2176,7 @@ let
     # Impure network access during build
     # keep-sorted start
     "BulkSignalR"
+    "pkgndep" # tries to connect to bioconductor.org during install
     "switchr"
     "tiledb"
     "waddR"

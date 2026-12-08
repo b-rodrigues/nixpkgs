@@ -2176,6 +2176,7 @@ let
     # Impure network access during build
     # keep-sorted start
     "BulkSignalR"
+    "ggsql" # downloads vendor.tar.xz from github during configure
     "switchr"
     "tiledb"
     "waddR"

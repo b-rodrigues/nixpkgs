@@ -2758,6 +2758,15 @@ let
       buildInputs = (attrs.buildInputs or [ ]) ++ [ new.Rhdf5lib.hdf5 ];
     });
 
+    hts = old.hts.overrideAttrs (attrs: {
+      postPatch = ''
+        # Eigen::MappedSparseMatrix was removed in Eigen 5 (RcppEigen 0.5.0.1)
+        substituteInPlace src/cgm_RcppEigen.cpp \
+          --replace-fail "using Eigen::MappedSparseMatrix;" "" \
+          --replace-fail "typedef Eigen::MappedSparseMatrix<double> MSpMat;" "typedef Eigen::Map<Eigen::SparseMatrix<double> > MSpMat;"
+      '';
+    });
+
     immunotation =
       let
         MHC41alleleList = fetchurl {

@@ -2166,6 +2166,7 @@ let
     "HierO"
     "HilbertVisGUI" # depends on the deprecated gtk2 via gtkmm2
     "HiveR"
+    "ManifoldOptim" # removed from CRAN
     "NetLogoR"
     "av"
     "minired" # deprecated on CRAN

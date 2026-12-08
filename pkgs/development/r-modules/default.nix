@@ -2176,6 +2176,7 @@ let
     # Impure network access during build
     # keep-sorted start
     "BulkSignalR"
+    "sd2R" # downloads vocab files from github during configure
     "switchr"
     "tiledb"
     "waddR"

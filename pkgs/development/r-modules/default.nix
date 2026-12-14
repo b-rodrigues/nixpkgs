@@ -3102,12 +3102,45 @@ let
       # the libtorch binaries, which only exist for a subset of
       # platforms. Elsewhere keep the plain CRAN build.
       if lib.elem stdenv.hostPlatform.system pkgs.libtorch-bin.meta.platforms then
+        let
+          # Follows the nixpkgs-wide flag; set it per-invocation, e.g.
+          #   nix-build -E '(import <nixpkgs> {
+          #     config = { cudaSupport = true; allowUnfree = true; };
+          #   }).rPackages.torch'
+          # No NixOS system config change needed.
+          cudaSupport = pkgs.config.cudaSupport or false;
+          libtorch = pkgs.libtorch-bin.override { inherit cudaSupport; };
+          # Must match the CUDA toolkit libtorch was built against
+          # (see libtorch binary-hashes: cu130 for 2.9.0).
+          cudaPackages = pkgs.cudaPackages_13_0;
+          # libtorch's vendored FindCUDAToolkit demands a single
+          # toolkit root with cuda_runtime.h + cublas_v2.h in
+          # include/, nvcc in bin/ and libcudart in lib/. No single
+          # split nixpkgs output provides that, so assemble one.
+          # (A plain symlinkJoin would collide on LICENSE/nix-support
+          # files, hence the explicit runCommand.)
+          cudaToolkitRoot = pkgs.runCommand "cuda-toolkit-root" { } ''
+            mkdir -p $out/bin $out/include $out/lib
+            ln -s ${cudaPackages.cuda_nvcc}/bin/* $out/bin/
+            ln -s ${cudaPackages.cuda_cudart}/include/* $out/include/
+            ln -s ${cudaPackages.cuda_cudart}/lib/* $out/lib/
+            ${lib.concatMapStrings (p:
+              "ln -s ${p.include}/include/* $out/include/\n"
+              + "ln -s ${p.lib}/lib/* $out/lib/\n"
+            ) (with cudaPackages; [
+              libcublas
+              libcufft
+              libcurand
+              libcusolver
+              libcusparse
+              cuda_nvrtc
+            ])}
+          '';
+        in
         old.torch.overrideAttrs (attrs: {
           # The CRAN tarball strips src/lantern/, so fetch the
           # mlverse/torch release instead and compile lantern with
           # BUILD_LANTERN=1 against the already-packaged libtorch.
-          # CPU-only for now; GPU support (CUDA env + nvcc) is a
-          # follow-up.
           src = pkgs.fetchFromGitHub {
             owner = "mlverse";
             repo = "torch";
@@ -3120,9 +3153,24 @@ let
           nativeBuildInputs = (attrs.nativeBuildInputs or [ ]) ++ [
             pkgs.autoPatchelfHook
             pkgs.cmake
+          ]
+          ++ lib.optionals cudaSupport [
+            pkgs.autoAddDriverRunpath
+            cudaPackages.cuda_nvcc
           ];
           buildInputs = (attrs.buildInputs or [ ]) ++ [
-            pkgs.libtorch-bin
+            libtorch
+          ]
+          ++ lib.optionals cudaSupport [
+            cudaPackages.cuda_cudart
+            cudaPackages.libcublas
+            cudaPackages.libcufft
+            cudaPackages.libcurand
+            cudaPackages.libcusolver
+            cudaPackages.libcusparse
+            cudaPackages.cuda_nvrtc
+            cudaPackages.cudnn
+            cudaPackages.nccl
           ];
           env = (attrs.env or { }) // {
             BUILD_LANTERN = "1";
@@ -3133,14 +3181,21 @@ let
             TORCH_PATH = "${pkgs.symlinkJoin {
               name = "torch-path";
               paths = [
-                pkgs.libtorch-bin
-                pkgs.libtorch-bin.dev
+                libtorch
+                libtorch.dev
               ];
             }}";
             # Let nix's autoPatchelfHook own RPATHs instead of CMake:
             # the merged TORCH_PATH confuses CMake's RPATH_CHANGE at
             # install time (same libs visible via two store paths).
-            CMAKE_FLAGS = "-DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_SKIP_INSTALL_RPATH=ON";
+            CMAKE_FLAGS = "-DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_SKIP_INSTALL_RPATH=ON"
+              + lib.optionalString cudaSupport
+                " -DCUDA_TOOLKIT_ROOT_DIR=${cudaToolkitRoot} -DCUDAToolkit_TARGET_DIR=${cudaToolkitRoot}";
+          }
+          // lib.optionalAttrs cudaSupport {
+            # Makes lantern build its CUDA sources (AllocatorCuda,
+            # sort_vert_kernel.cu) via enable_language(CUDA).
+            CUDA = "13.0";
           };
           postFixup = (attrs.postFixup or "") + ''
             # torch_is_installed() looks for <pkg>/lib/libtorch.so
@@ -3148,7 +3203,7 @@ let
             # path on nix; symlink it in so the existence check passes.
             # Loading itself resolves via the RUNPATH autoPatchelfHook
             # already set.
-            for f in ${pkgs.libtorch-bin}/lib/*; do
+            for f in ${libtorch}/lib/*; do
               ln -s "$f" "$out/library/torch/lib/$(basename "$f")"
             done
           '';

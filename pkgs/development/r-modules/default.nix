@@ -3097,6 +3097,65 @@ let
       ];
     });
 
+    torch =
+      # Building lantern (the R <-> libtorch bridge) from source needs
+      # the libtorch binaries, which only exist for a subset of
+      # platforms. Elsewhere keep the plain CRAN build.
+      if lib.elem stdenv.hostPlatform.system pkgs.libtorch-bin.meta.platforms then
+        old.torch.overrideAttrs (attrs: {
+          # The CRAN tarball strips src/lantern/, so fetch the
+          # mlverse/torch release instead and compile lantern with
+          # BUILD_LANTERN=1 against the already-packaged libtorch.
+          # CPU-only for now; GPU support (CUDA env + nvcc) is a
+          # follow-up.
+          src = pkgs.fetchFromGitHub {
+            owner = "mlverse";
+            repo = "torch";
+            rev = "v${attrs.version}";
+            hash = "sha256-qdsgl1sZTZQzGoduZA/t3+KADqOsb7HtWh6DjaALgac=";
+          };
+          patches = (attrs.patches or [ ]) ++ [
+            ./patches/lantern-libtorch-2.9-compat.patch
+          ];
+          nativeBuildInputs = (attrs.nativeBuildInputs or [ ]) ++ [
+            pkgs.autoPatchelfHook
+            pkgs.cmake
+          ];
+          buildInputs = (attrs.buildInputs or [ ]) ++ [
+            pkgs.libtorch-bin
+          ];
+          env = (attrs.env or { }) // {
+            BUILD_LANTERN = "1";
+            # TorchConfig.cmake takes headers from TORCH_PATH but
+            # resolves libs via absolute paths baked into libtorch-bin;
+            # merging both outputs gives a self-contained TORCH_PATH
+            # for lantern's find_package(Torch).
+            TORCH_PATH = "${pkgs.symlinkJoin {
+              name = "torch-path";
+              paths = [
+                pkgs.libtorch-bin
+                pkgs.libtorch-bin.dev
+              ];
+            }}";
+            # Let nix's autoPatchelfHook own RPATHs instead of CMake:
+            # the merged TORCH_PATH confuses CMake's RPATH_CHANGE at
+            # install time (same libs visible via two store paths).
+            CMAKE_FLAGS = "-DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_SKIP_INSTALL_RPATH=ON";
+          };
+          postFixup = (attrs.postFixup or "") + ''
+            # torch_is_installed() looks for <pkg>/lib/libtorch.so
+            # (mlverse bundle layout). libtorch lives in its own store
+            # path on nix; symlink it in so the existence check passes.
+            # Loading itself resolves via the RUNPATH autoPatchelfHook
+            # already set.
+            for f in ${pkgs.libtorch-bin}/lib/*; do
+              ln -s "$f" "$out/library/torch/lib/$(basename "$f")"
+            done
+          '';
+        })
+      else
+        old.torch;
+
     trigger = old.trigger.overrideAttrs (attrs: {
       postPatch = ''
         # https://developer.r-project.org/blosxom.cgi/R-devel/NEWS/2025/01/08#n2025-01-08

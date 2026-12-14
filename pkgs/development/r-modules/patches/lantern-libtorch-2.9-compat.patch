@@ -1,0 +1,65 @@
+--- a/src/lantern/src/Tensor.cpp
++++ b/src/lantern/src/Tensor.cpp
+@@ -8,4 +8,7 @@
+ #include "lantern/lantern.h"
+ #include "utils.hpp"
+
++#include <c10/core/impl/PyInterpreterHooks.h>
++#include <c10/util/Registry.h>
++
+ void *_lantern_from_blob(void *data, int64_t *sizes, size_t sizes_size,
+@@ -397,12 +400,37 @@ void *_lantern_normal_tensor_double_gener
+ c10::impl::NoopPyInterpreterVTable* lantern_vtable;
+ c10::impl::PyInterpreter lantern_interpreter(lantern_vtable);
+
++namespace c10 {
++namespace impl {
++
++// libtorch >= 2.9 removed c10::impl::PyInterpreterStatus; the new
++// single-argument PyObjectSlot::init_pyobj() tags the tensor with the
++// *global* interpreter, whose stub implementation throws when PyTorch
++// was built without Python support. R has no Python interpreter, so
++// register lantern's own Noop interpreter as the global one. This
++// reproduces the old (nullptr, ptr, DEFINITELY_UNINITIALIZED)
++// semantics: no refcounting happens, R owns the SEXP lifetime.
++//
++// NOTE: C10_REGISTER_CLASS must expand inside namespace c10::impl, as
++// it pastes Registerer##RegistryName using the bare registry name.
++struct LanternPyInterpreterHooks final : public PyInterpreterHooksInterface {
++  explicit LanternPyInterpreterHooks(PyInterpreterHooksArgs /*unused*/) {}
++  PyInterpreter* getPyInterpreter() const override {
++    return &::lantern_interpreter;
++  }
++};
++C10_REGISTER_CLASS(
++    PyInterpreterHooksRegistry,
++    PyInterpreterHooks,
++    LanternPyInterpreterHooks);
++
++} // namespace impl
++} // namespace c10
++
+ void _lantern_tensor_set_pyobj(void *x, void *ptr) {
+   LANTERN_FUNCTION_START
+   PyObject *ptr_ = reinterpret_cast<PyObject *>(ptr);
+   auto t = from_raw::Tensor(x);
+-  t.unsafeGetTensorImpl()->pyobj_slot()->init_pyobj(
+-      nullptr, ptr_,
+-      c10::impl::PyInterpreterStatus::DEFINITELY_UNINITIALIZED);
++  t.unsafeGetTensorImpl()->pyobj_slot()->init_pyobj(ptr_);
+   LANTERN_FUNCTION_END_VOID
+ }
+--- a/src/lantern/src/lantern.cpp
++++ b/src/lantern/src/lantern.cpp
+@@ -6103,7 +6103,9 @@ void *_lantern__fused_rms_norm_tensor_in
+ void* _lantern__fused_rms_norm_tensor_intt_tensor_double(void* input, void* normalized_shape_ndim, void* weight, void* eps)
+ {
+   LANTERN_FUNCTION_START
+-    return make_raw::Tensor(torch::_fused_rms_norm(
+-        from_raw::Tensor(input), from_raw::int64_t(normalized_shape_ndim), from_raw::Tensor(weight), from_raw::double_t(eps)));
++    // libtorch >= 2.9 returns a (output, reciprocal-std) tuple;
++    // lantern exposes only the normalized output.
++    return make_raw::Tensor(std::get<0>(torch::_fused_rms_norm(
++        from_raw::Tensor(input), from_raw::int64_t(normalized_shape_ndim), from_raw::Tensor(weight), from_raw::double_t(eps))));
+   LANTERN_FUNCTION_END
+ }
